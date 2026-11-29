@@ -9,10 +9,6 @@ ENV DEBIAN_FRONTEND=noninteractive \
     MUSE2API_CHROMIUM=/usr/bin/chromium \
     MUSE2API_CDP_PORT=19210
 
-ARG BUILD_SHA=
-ENV MUSE2API_BUILD_SHA=$BUILD_SHA
-LABEL org.opencontainers.image.revision=$BUILD_SHA
-
 WORKDIR /app
 
 # 安装 Chromium、中文字体与核心依赖
@@ -31,6 +27,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # 安装 Python 依赖
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+
+# 构建版本标识（本 Fork 改动：移到 apt/pip 之后，避免 BUILD_SHA 变化导致
+# 每次构建都重新下载 apt 包；之前一次构建因此在 apt 步骤卡了 20+ 分钟）
+ARG BUILD_SHA=
+ENV MUSE2API_BUILD_SHA=$BUILD_SHA
+LABEL org.opencontainers.image.revision=$BUILD_SHA
 
 # 复制代码与必要目录
 COPY admin.html app.py cdp.py config.py engine.py store.py proxy.py generation_timing.py thumbnails.py threads.py version.json ./
