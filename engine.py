@@ -447,6 +447,9 @@ class MuseEngine:
                     except Exception:
                         pass
 
+            if self.proc is not None or getattr(self, "_log", None) is not None:
+                self._reap_proc()
+
             os.makedirs(self.cfg.data_dir, exist_ok=True)
             self._log = open(os.path.join(self.cfg.data_dir, "chromium.log"), "ab", buffering=0)
             cwd_dir = self.cfg.home_dir if (self.cfg.home_dir and os.path.isdir(self.cfg.home_dir)) else None
@@ -461,7 +464,32 @@ class MuseEngine:
                 except Exception as exc:  # noqa: BLE001
                     last = exc
                     time.sleep(1)
+            self._reap_proc()
             raise MuseGenerationError(f"Chromium 启动失败: {last}")
+
+    def _reap_proc(self, terminate_timeout: float = 10, kill_timeout: float = 5):
+        proc = self.proc
+        self.proc = None
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=terminate_timeout)
+            except Exception:  # noqa: BLE001
+                try:
+                    proc.kill()
+                except Exception:  # noqa: BLE001
+                    pass
+                try:
+                    proc.wait(timeout=kill_timeout)
+                except Exception:  # noqa: BLE001
+                    pass
+        log_f = getattr(self, "_log", None)
+        self._log = None
+        if log_f is not None:
+            try:
+                log_f.close()
+            except Exception:  # noqa: BLE001
+                pass
 
     def stop(self):
         with self._start_lock:
@@ -479,13 +507,7 @@ class MuseEngine:
                 except Exception:
                     pass
                 self.browser = None
-            if self.proc and self.proc.poll() is None:
-                self.proc.terminate()
-                try:
-                    self.proc.wait(timeout=10)
-                except Exception:  # noqa: BLE001
-                    self.proc.kill()
-            self.proc = None
+            self._reap_proc()
             with self._contexts_lock:
                 relays = list(self._proxy_relays)
                 self._proxy_relays.clear()
@@ -1605,6 +1627,15 @@ class MuseEngine:
         "if(/hatch-agent-bubble-bg/.test(cs))return bs[i].innerText||'';}"
         "return '';})()"
     )
+    _USER_TEXT_JS = (
+        "(function(){"
+        "var bs=[].slice.call(document.querySelectorAll("
+        "'div[class*=\"hatch-chat-groupable-bubble\"]'));"
+        "for(var i=bs.length-1;i>=0;i--){"
+        "var cs=bs[i].className||'';"
+        "if(/chat-user-bubble/.test(cs))return bs[i].innerText||'';}"
+        "return '';})()"
+    )
     _USER_COUNT_JS = (
         "(function(){"
         "var bs=[].slice.call(document.querySelectorAll("
@@ -1646,6 +1677,31 @@ class MuseEngine:
         except Exception:  # noqa: BLE001
             return ""
 
+    def _last_user_text(self) -> str:
+        """最后一个用户气泡的文本（取不到就返回空串）。"""
+        try:
+            self._scroll_bottom()
+            return (self.page.js(self._USER_TEXT_JS) or "").strip()
+        except Exception:  # noqa: BLE001
+            return ""
+
+    @staticmethod
+    def _norm_text(s: str) -> str:
+        return " ".join((s or "").split())
+
+    def _already_sent(self, prompt: str) -> bool:
+        """重试时用：会话里最后一条用户消息是不是就是这条 prompt。
+        是 → 上一轮其实已经发出去了，本轮只等回复、不重发。
+        读不到 / 对不上时返回 False（照常发送，行为与原来一致）。"""
+        try:
+            last = self._norm_text(self._last_user_text())
+            want = self._norm_text(prompt)
+            if not want:
+                return False
+            return last == want or last.startswith(want)
+        except Exception:  # noqa: BLE001
+            return False
+
     def _agent_count(self) -> int:
         try:
             return int(self.page.js(self._AGENT_COUNT_JS) or 0)
@@ -1670,13 +1726,18 @@ class MuseEngine:
 
     def chat_stream(self, cookies: dict, prompt: str, expires: dict | None = None,
                     timeout: int | None = None, account_id: str | None = None,
-                    stop_event=None, thread_url: str | None = None):
+                    stop_event=None, thread_url: str | None = None,
+                    skip_send_if_present: bool = False):
         """发一条消息，流式 yield 增量文本。
 
         thread_url 给出时打开该固定会话而不是新会话；过程中在发送后、首字后、
         结束时采样 location.href，首次出现 /thread/<id> 形态的 URL 即记到
         last_thread_url（调用方一轮结束后读它写进对照表）。URL 何时从
         /thread/new 翻成 /thread/<id> 只能靠实测，所以三处都采样。
+
+        skip_send_if_present=True 时（调用方重试）：先看会话里最后一条用户消息
+        是不是就是本 prompt，是则跳过 _send、只等回复，避免重试把同一条消息
+        在会话里发两遍。
         """
         timeout = int(timeout or getattr(self.cfg, "chat_timeout", 300))
         self.last_thread_url = None
@@ -1684,7 +1745,11 @@ class MuseEngine:
         self.ensure_page(cookies, expires, account_id=account_id, thread_url=thread_url)
         self.reset_thread(for_chat=True, pinned=pinned, thread_url=thread_url)
         base_agent, base_text, _ = self._poll_chat()
-        self._send(prompt)
+        if skip_send_if_present and self._already_sent(prompt):
+            # 重试：上一轮已经把这条发出去了，只等回复，不重发（否则会话里出现两条）。
+            log.info("【重试跳过重发】最后一条用户消息已是本 prompt，只等回复")
+        else:
+            self._send(prompt)
         self._sample_thread_url()
 
         t_sent = time.time()
