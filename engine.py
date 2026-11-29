@@ -342,6 +342,9 @@ class MuseEngine:
         self.proxy_resolver = None
         self._last_http_renew: dict[str, float] = {}
         self._log = None
+        # 最近一次成功发出的消息（规范化 prompt，会话 key，monotonic 时间戳）；
+        # 重试时先查它，见 _already_sent。只认能确定会话的记录。
+        self._last_sent: tuple | None = None
         os.makedirs(cfg.profile_dir, exist_ok=True)
 
     def _ensure_local(self):
@@ -1689,10 +1692,34 @@ class MuseEngine:
     def _norm_text(s: str) -> str:
         return " ".join((s or "").split())
 
-    def _already_sent(self, prompt: str) -> bool:
+    def _thread_key(self, thread_url: str | None) -> str | None:
+        """本次调用对应的会话标识：固定会话用 pin 的 URL，否则用当前地址栏
+        采到的具体会话 URL。新会话（还在 /thread/new）时返回 None ——
+        此时不用内存记录，只走页面气泡检查，避免把另一轮新会话的重试
+        误判成已发送。"""
+        url = normalize_thread_url(thread_url) if thread_url else None
+        if url:
+            return url
+        return self._sample_thread_url()
+
+    def _already_sent(self, prompt: str, thread_key: str | None = None) -> bool:
         """重试时用：会话里最后一条用户消息是不是就是这条 prompt。
         是 → 上一轮其实已经发出去了，本轮只等回复、不重发。
+        先查内存记录：上一轮 _send 刚返回、页面气泡还没渲染出来时，读页面
+        会误判成“没发过”而重发（2026-11-29 实测：0.06 秒内重试就重发了）。
+        内存记录只在能确定会话（thread_key 非空）且 300 秒内才认，300 秒
+        要大于 40 秒的首字等待上限；对不上就回落到读页面气泡。
         读不到 / 对不上时返回 False（照常发送，行为与原来一致）。"""
+        try:
+            rec = self._last_sent
+            want = self._norm_text(prompt)
+            if rec is not None and want and thread_key:
+                rec_prompt, rec_thread, rec_at = rec
+                if (rec_prompt == want and rec_thread == thread_key
+                        and time.monotonic() - rec_at < 300):
+                    return True
+        except Exception:  # noqa: BLE001
+            pass
         try:
             last = self._norm_text(self._last_user_text())
             want = self._norm_text(prompt)
@@ -1737,7 +1764,7 @@ class MuseEngine:
 
         skip_send_if_present=True 时（调用方重试）：先看会话里最后一条用户消息
         是不是就是本 prompt，是则跳过 _send、只等回复，避免重试把同一条消息
-        在会话里发两遍。
+        在会话里发两遍。气泡还没渲染出来时，靠 _send 后记的内存记录判断。
         """
         timeout = int(timeout or getattr(self.cfg, "chat_timeout", 300))
         self.last_thread_url = None
@@ -1745,11 +1772,18 @@ class MuseEngine:
         self.ensure_page(cookies, expires, account_id=account_id, thread_url=thread_url)
         self.reset_thread(for_chat=True, pinned=pinned, thread_url=thread_url)
         base_agent, base_text, _ = self._poll_chat()
-        if skip_send_if_present and self._already_sent(prompt):
+        if skip_send_if_present and self._already_sent(prompt, self._thread_key(thread_url)):
             # 重试：上一轮已经把这条发出去了，只等回复，不重发（否则会话里出现两条）。
             log.info("【重试跳过重发】最后一条用户消息已是本 prompt，只等回复")
         else:
-            self._send(prompt)
+            clicked = self._send(prompt)
+            # 记一笔：页面气泡还没渲染出来时，重试靠这条内存记录认出“已经发过”。
+            # 只在发送按钮确实点了（clicked / enter-sent）且能确定会话时才记；
+            # 新会话（key 为 None）不记，仍只靠页面气泡判断。
+            if clicked in ("clicked", "enter-sent"):
+                key = self._thread_key(thread_url)
+                if key:
+                    self._last_sent = (self._norm_text(prompt), key, time.monotonic())
         self._sample_thread_url()
 
         t_sent = time.time()
