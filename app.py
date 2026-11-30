@@ -607,7 +607,11 @@ def safe_chat_stream(cookies: dict, prompt: str, expires: dict | None,
                         cur_cookies, prompt, cur_exp, timeout,
                         account_id=cur_id, stop_event=stop_event,
                         thread_url=pin_thread_url,
-                        skip_send_if_present=(attempt > 0),
+                        # 2026-11-30 回退：重试去重（skip_send_if_present）导致消息丢失
+                        # （bridge 推了、muse2api 返回 200，但消息没进会话；msg 907、1167、1168、1171
+                        # 共 4 条在去重上线后丢失，之前从未丢过）。先关掉去重，回到重试必重发的
+                        # 旧行为（可能偶发重复，但不再丢消息）。Carter 2026-11-30 指示。
+                        skip_send_if_present=False,
                     ):
                         yielded = True
                         q.put(("data", chunk))
