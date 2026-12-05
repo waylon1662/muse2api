@@ -10,8 +10,15 @@
 
 将 **[muse.ai](https://muse.ai/)** 网页端的前沿多模态能力逆向工程封装为标准的 **OpenAI 兼容 RESTful API**。通过无头浏览器 CDP 协议穿透、热备 WebSocket 隧道复用与动态 Session 管理，原生支持文本对话（2~3 秒级流式首字响应）、文生图、图生图编辑、文生视频、首帧图生视频，并提供多账号池亲和轮转、全自动 48 小时会话续期与云端 VM 唤醒保活，以及配套 Chrome 一键导号扩展。
 
-> **📌 本 Fork 的改动：固定会话（Pinned Threads）** — 本 Fork 在上游 v1.6.11 基础上增加固定会话：同一调用方（API Key + `user`）的对话固定在同一个 Muse 会话里，不再每次调用新开一个会话。详见 [固定会话](#15-固定会话pinned-threads本-fork-新增)；设计文档见 [PIN_DESIGN.md](PIN_DESIGN.md)，构建说明见 [BUILD_NOTE.md](BUILD_NOTE.md)。
-> **Pinned Threads (new in this fork):** on top of upstream v1.6.11, calls from the same caller (API key + `user`) stay in the same Muse thread instead of opening a new thread each time.
+> **📌 本 Fork 与上游的区别（Why this fork）**
+>
+> | 改动 | 说明 |
+> | --- | --- |
+> | **固定会话 Pinned Threads** | 同一调用方（API Key + `user`）的对话固定在同一个 Muse 会话里，不再每次调用新开一个会话，多轮上下文自然续上。不传 `user` 时行为与上游完全一致。详见 [固定会话](#15-固定会话pinned-threads本-fork-新增)；设计文档见 [PIN_DESIGN.md](PIN_DESIGN.md)。 |
+> | **修复消息丢失** | 上游的重试去重（`skip_send_if_present`）会在重试时误判消息已发送、直接跳过，导致消息丢失。本 Fork 已关闭该去重，改回每次重试都真实发送。 |
+> | **更新检查跟随本 Fork** | 管理页的“检查更新”只看本 Fork 的发布，不会提示上游版本，避免误升级覆盖本 Fork 的改动。 |
+>
+> **Differences from upstream:** **Pinned Threads** — calls from the same caller (API key + `user`) stay in the same Muse thread instead of opening a new thread each time. **Message-loss fix** — upstream's retry dedup (`skip_send_if_present`) could skip a retry by mistake and lose the message; this fork disables it so every retry is really sent. **Update check follows this fork** — the admin page checks this fork's releases only, so you won't be prompted to "upgrade" to upstream and lose these changes.
 
 ---
 
