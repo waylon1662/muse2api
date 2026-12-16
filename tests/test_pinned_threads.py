@@ -69,6 +69,8 @@ class PinnedThreadsTests(unittest.TestCase):
             p.start()
         self.addCleanup(lambda: [p.stop() for p in reversed(self.patches)])
         self.addCleanup(lambda: setattr(app.engine, "page", None))
+        self.addCleanup(app.PIN_HOT_PAGES.close_all)
+        self.addCleanup(app.INJECT_PAGES.close_all)
 
     # ---------- URL 识别 ----------
     def test_thread_url_helpers(self):
@@ -305,6 +307,216 @@ class PinnedThreadsTests(unittest.TestCase):
             self.assertIs(page, fake2)
             self.assertEqual(app.engine.last_thread_url,
                              "https://muse.ai/thread/abc123")
+
+    # ---------- 热页面：常驻 executor ----------
+    def test_hot_page_kept_across_pinned_calls(self):
+        pin = {"key_id": "default", "user": "hot-user",
+               "thread_url": "https://muse.ai/thread/abc123"}
+        thread_ids = []
+        close_calls = []
+
+        def fake_chat(*args, **kwargs):
+            thread_ids.append(threading.get_ident())
+            app.engine.last_thread_url = "https://muse.ai/thread/abc123"
+            yield "ok"
+
+        with patch.object(app.engine, "close_current_page",
+                          lambda: close_calls.append(1)):
+            self.assertEqual(self._run_pinned(pin, self.acc_b["id"], fake_chat), "ok")
+            self.assertEqual(self._run_pinned(pin, self.acc_b["id"], fake_chat), "ok")
+            # 成功轮次不关页面，且两轮在同一个常驻线程（热页存活）
+            self.assertEqual(close_calls, [])
+            self.assertEqual(len(thread_ids), 2)
+            self.assertEqual(thread_ids[0], thread_ids[1])
+            app.PIN_HOT_PAGES.close_for_account(self.acc_b["id"])
+            time.sleep(0.2)
+            self.assertEqual(len(close_calls), 1)
+
+    def test_hot_page_closed_on_error(self):
+        pin = {"key_id": "default", "user": "err-user",
+               "thread_url": "https://muse.ai/thread/abc123"}
+        close_calls = []
+
+        def fake_chat(*args, **kwargs):
+            raise app.MuseGenerationError("boom")
+            yield "never"
+
+        with patch.object(app.engine, "close_current_page",
+                          lambda: close_calls.append(1)):
+            with self.assertRaises(app.MuseGenerationError):
+                self._run_pinned(pin, self.acc_b["id"], fake_chat)
+        self.assertTrue(close_calls)
+        self.assertNotIn(("default", "err-user"), app.PIN_HOT_PAGES._entries)
+
+    def test_hot_page_idle_expiry_and_account_disable(self):
+        reg = app._PinHotPageRegistry(idle_seconds=0.05)
+        ex = reg.executor_for("default", "idle-user", self.acc_a["id"])
+        reg.finish("default", "idle-user", keep=True)
+        time.sleep(0.15)
+        self.assertNotIn(("default", "idle-user"), reg._entries)
+        # 禁用账号关闭其热页
+        pin = {"key_id": "default", "user": "disable-user",
+               "thread_url": "https://muse.ai/thread/abc123"}
+
+        def fake_chat(*args, **kwargs):
+            app.engine.last_thread_url = "https://muse.ai/thread/abc123"
+            yield "ok"
+
+        self.assertEqual(self._run_pinned(pin, self.acc_a["id"], fake_chat), "ok")
+        self.assertIn(("default", "disable-user"), app.PIN_HOT_PAGES._entries)
+        app.patch_account(self.acc_a["id"], app.AccountPatch(enabled=False))
+        self.assertNotIn(("default", "disable-user"), app.PIN_HOT_PAGES._entries)
+
+    def test_reset_thread_hot_fast_path_skips_inner_text(self):
+        page = FakePage(url="https://muse.ai/thread/abc123")
+        real_js = page.js
+        page.js = lambda expr, **kw: (page.js_calls.append(expr), False)[1] if "hasStop" in expr else real_js(expr, **kw)
+        app.engine.page = page
+        app.engine.reset_thread(for_chat=True, pinned=True,
+                                thread_url="https://muse.ai/thread/abc123",
+                                hot=True)
+        self.assertEqual(page.navigations, [])
+        self.assertTrue(page.js_calls)
+        self.assertFalse(any("innerText" in c for c in page.js_calls))
+        self.assertFalse(any("bubbleCount" in c for c in page.js_calls))
+
+    # ---------- 插话注入（仅 carter-group） ----------
+    def test_steer_inject_second_call_does_not_wait(self):
+        pin = {"key_id": "default", "user": "carter-group",
+               "thread_url": "https://muse.ai/thread/abc123"}
+        self.pinned.save("default", "carter-group", self.acc_b["id"],
+                         "https://muse.ai/thread/abc123")
+        started = threading.Event()
+        release = threading.Event()
+        inject_calls = []
+        acquire_calls = []
+        real_acquire = app.ACCOUNT_POOL.acquire
+
+        def fake_chat(*args, **kwargs):
+            started.set()
+            yield "first"
+            release.wait(timeout=10)
+            app.engine.last_thread_url = "https://muse.ai/thread/abc123"
+            yield "-done"
+
+        def spy_acquire(*args, **kwargs):
+            acquire_calls.append(kwargs)
+            return real_acquire(*args, **kwargs)
+
+        results = {}
+        def run_first():
+            cookies = app.store.get_account(self.acc_b["id"])["cookies"]
+            results["first"] = "".join(app.safe_chat_stream(
+                cookies, "hi", None, 60, account_id=self.acc_b["id"], pin=pin))
+
+        with patch.object(app.engine, "chat_stream", fake_chat), \
+                patch.object(app.engine, "inject_message",
+                             lambda *a, **kw: inject_calls.append((a, kw))), \
+                patch.object(app.ACCOUNT_POOL, "acquire", spy_acquire):
+            t = threading.Thread(target=run_first)
+            t.start()
+            self.assertTrue(started.wait(timeout=5))
+            time.sleep(0.2)  # 等首字事件置位
+            t0 = time.monotonic()
+            cookies = app.store.get_account(self.acc_b["id"])["cookies"]
+            out = "".join(app.safe_chat_stream(
+                cookies, "插话", None, 60, account_id=self.acc_b["id"], pin=pin))
+            elapsed = time.monotonic() - t0
+            release.set()
+            t.join(timeout=10)
+        self.assertLess(elapsed, 2)
+        self.assertIn("已收到", out)
+        self.assertEqual(results["first"], "first-done")
+        self.assertEqual(len(inject_calls), 1)
+        self.assertEqual(inject_calls[0][0][1], "插话")
+        self.assertEqual(inject_calls[0][1]["thread_url"],
+                         "https://muse.ai/thread/abc123")
+        # 账号租约只被第一轮 acquire 一次，注入不抢租约
+        self.assertEqual(len(acquire_calls), 1)
+        # pin 映射未被注入改动
+        rec = self.pinned.get("default", "carter-group")
+        self.assertEqual(rec["thread_url"], "https://muse.ai/thread/abc123")
+
+    def test_steer_not_applied_to_other_users(self):
+        pin = {"key_id": "default", "user": "thea",
+               "thread_url": "https://muse.ai/thread/abc123"}
+        inject_calls = []
+        def fake_chat(*args, **kwargs):
+            time.sleep(0.3)
+            app.engine.last_thread_url = "https://muse.ai/thread/abc123"
+            yield "ok"
+        results = {}
+        def run_one(name):
+            cookies = app.store.get_account(self.acc_b["id"])["cookies"]
+            results[name] = "".join(app.safe_chat_stream(
+                cookies, "hi", None, 60, account_id=self.acc_b["id"], pin=pin))
+        with patch.object(app.engine, "chat_stream", fake_chat), \
+                patch.object(app.engine, "inject_message",
+                             lambda *a, **kw: inject_calls.append(1)):
+            t1 = threading.Thread(target=run_one, args=("a",))
+            t2 = threading.Thread(target=run_one, args=("b",))
+            t1.start(); t2.start(); t1.join(timeout=10); t2.join(timeout=10)
+        self.assertEqual(results, {"a": "ok", "b": "ok"})
+        self.assertEqual(inject_calls, [])
+
+    def test_engine_inject_message_skips_reset_and_renew(self):
+        seen = {}
+        def fake_ensure(cookies, expires=None, account_id=None, thread_url=None,
+                        allow_renew=True):
+            seen.update(thread_url=thread_url, allow_renew=allow_renew)
+            app.engine.page = FakePage(url=thread_url)
+            return app.engine.page
+        with patch.object(app.engine, "ensure_page", fake_ensure), \
+                patch.object(app.engine, "_send", return_value="clicked") as send, \
+                patch.object(app.engine, "reset_thread") as reset, \
+                patch.object(app.engine, "_close_page") as close:
+            app.engine.inject_message({"hatch_sess": "b"}, "插话", None,
+                                      account_id=self.acc_b["id"],
+                                      thread_url="https://muse.ai/thread/abc123")
+        self.assertFalse(seen["allow_renew"])
+        self.assertEqual(seen["thread_url"], "https://muse.ai/thread/abc123")
+        send.assert_called_once_with("插话")
+        reset.assert_not_called()
+        # 成功不关页面：注入页常驻预热，下一注入直接复用
+        close.assert_not_called()
+
+    def test_engine_inject_message_closes_page_on_error(self):
+        def fake_ensure(cookies, expires=None, account_id=None, thread_url=None,
+                        allow_renew=True):
+            app.engine.page = FakePage(url=thread_url)
+            return app.engine.page
+        with patch.object(app.engine, "ensure_page", fake_ensure), \
+                patch.object(app.engine, "_send", return_value="unknown"), \
+                patch.object(app.engine, "_close_page") as close:
+            with self.assertRaises(app.MuseGenerationError):
+                app.engine.inject_message({"hatch_sess": "b"}, "插话", None,
+                                          account_id=self.acc_b["id"],
+                                          thread_url="https://muse.ai/thread/abc123")
+        close.assert_called_once()
+
+    def test_inject_page_kept_across_injects_and_closed_on_disable(self):
+        pin = {"key_id": "default", "user": "carter-group",
+               "thread_url": "https://muse.ai/thread/abc123"}
+        app._steer_sent_event("default", "carter-group").set()
+        thread_ids = []
+        def fake_inject(*args, **kwargs):
+            thread_ids.append(threading.get_ident())
+        cookies = app.store.get_account(self.acc_b["id"])["cookies"]
+        with patch.object(app.engine, "inject_message", fake_inject):
+            out1 = "".join(app._steer_inject(cookies, "一", None, 60,
+                                             self.acc_b["id"], pin))
+            out2 = "".join(app._steer_inject(cookies, "二", None, 60,
+                                             self.acc_b["id"], pin))
+        self.assertIn("已收到", out1)
+        self.assertIn("已收到", out2)
+        # 两次注入同一常驻线程（注入页存活），且不在调用线程
+        self.assertEqual(len(thread_ids), 2)
+        self.assertEqual(thread_ids[0], thread_ids[1])
+        self.assertNotEqual(thread_ids[0], threading.get_ident())
+        self.assertIn(("default", "carter-group"), app.INJECT_PAGES._entries)
+        # 禁用账号关闭注入页
+        app.patch_account(self.acc_b["id"], app.AccountPatch(enabled=False))
+        self.assertNotIn(("default", "carter-group"), app.INJECT_PAGES._entries)
 
     # ---------- 端点接线 ----------
     def test_chat_endpoint_passes_pin(self):

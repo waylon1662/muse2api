@@ -1086,7 +1086,7 @@ class MuseEngine:
         return False
 
     def reset_thread(self, for_chat: bool = False, pinned: bool = False,
-                     thread_url: str | None = None):
+                     thread_url: str | None = None, hot: bool = False):
         """关闭残留弹窗并确保处于干净会话且 WebSocket 已就绪。
         对于纯文本对话（for_chat=True），若当前热页面无附件、无卡死且气泡数较少，直接复用现有热连接以实现 2s 级秒回。
 
@@ -1100,6 +1100,23 @@ class MuseEngine:
         """
         if not self.page:
             return
+        if hot and for_chat and pinned:
+            # 热页快速路径：页面刚成功跑完一轮，只查 Stop/附件选择器，
+            # 跳过全文 innerText 与气泡计数（长会话里那是每轮的大头）。
+            # 查到残留或检查出错都落回下面的完整路径。
+            try:
+                dirty = self.page.js("""(function(){
+                    var hasStop = !!(document.querySelector('[data-testid="hatch-composer-stop-button"]')
+                        || document.querySelector('button[aria-label*="Stop" i]')
+                        || document.querySelector('button[aria-label*="停止"]'));
+                    var hasAtts = document.querySelectorAll('[data-testid^="hatch-chat-attachment-presentation-"]').length > 0;
+                    var d = document.querySelector('[role="dialog"]');
+                    return hasStop || hasAtts || !!d;
+                })()""")
+                if not dirty:
+                    return
+            except Exception:
+                pass
         try:
             needs_nav = self.page.js("""(function(forChat, pinned){
                 var d = document.querySelector('[role="dialog"]');
@@ -1164,7 +1181,7 @@ class MuseEngine:
             log.warning("保存轮换后的 cookie 失败 %s: %s", account_id, e)
 
     def ensure_page(self, cookies: dict, expires: dict | None = None, account_id: str | None = None,
-                    thread_url: str | None = None):
+                    thread_url: str | None = None, allow_renew: bool = True):
         """打开可用的聊天页。thread_url 给出时导航到该固定会话（而不是 /thread/new）；
         落点不是目标会话时抛 PinnedThreadGoneError，调用方丢弃旧映射后重开。"""
         resolver = getattr(self, "proxy_resolver", None)
@@ -1172,17 +1189,27 @@ class MuseEngine:
         # A lease snapshots routing; a concurrent config edit must never change its exit.
         proxy = copy.deepcopy(local.proxy_snapshot if hasattr(local, "proxy_snapshot")
                               else resolver(account_id) if resolver and account_id else None)
+        local.page_hot_reused = False
         if (self.page is not None
                 and getattr(self._ensure_local(), "proxy_config", None) == proxy
                 and (account_id is None or getattr(self, "current_acc_id", None) == account_id)):
             try:
-                if self.page.js("!!document.querySelector('textarea')") and self._wait_ws_ready(self.page, timeout=8.0):
+                # 热页快速就绪检查：只看输入框/hydration/落点，不读全文 innerText。
+                state = self.page.js("""(function(){
+                    var ta = document.querySelector('textarea');
+                    if (!ta || ta.disabled) return '';
+                    var h = document.querySelector('[data-hatch-shell-hydration-state]');
+                    if (h && h.getAttribute('data-hatch-shell-hydration-state') !== 'hydrated') return '';
+                    return location.href || '';
+                })()""")
+                if state:
                     if not thread_url:
+                        local.page_hot_reused = True
                         return self.page
                     # 固定会话：热页必须正好是目标会话，否则关掉重开
-                    href = self.page.js("location.href") or ""
-                    if normalize_thread_url(href) == normalize_thread_url(thread_url):
+                    if normalize_thread_url(state) == normalize_thread_url(thread_url):
                         self.last_thread_url = normalize_thread_url(thread_url)
+                        local.page_hot_reused = True
                         return self.page
             except Exception:
                 pass
@@ -1193,7 +1220,7 @@ class MuseEngine:
             last_map = {}
             self._last_http_renew = last_map
         now_ts = time.time()
-        if not account_id or (now_ts - last_map.get(account_id, 0) > 600):
+        if allow_renew and (not account_id or (now_ts - last_map.get(account_id, 0) > 600)):
             try:
                 renewed = self.renew_session_http(cookies, expires, wake_vm=True,
                                                   **({"proxy": proxy} if proxy else {}))
@@ -1300,6 +1327,39 @@ class MuseEngine:
     def close_current_page(self):
         """显式释放当前线程所持有的页面和隔离上下文。"""
         self._close_page()
+
+    def inject_message(self, cookies: dict, prompt: str, expires: dict | None = None,
+                       account_id: str | None = None, thread_url: str | None = None):
+        """插话注入：在注入专用常驻线程的页面上打开同一固定会话并发送。
+
+        页面/context 跨注入复用（ensure_page 热页分支只查 textarea/hydration/
+        落点，不重新导航）；成功不关页面常驻预热，出错才关页、下一注入重开。
+        不调 reset_thread（生成中 Stop 按钮会触发重新导航），只等输入框就绪；
+        allow_renew=False 跳过 HTTP 续签/cookie 轮换，不与主轮次抢写 cookie。
+        发送未确认直接抛错、不重试，避免重复消息。
+        """
+        try:
+            self.ensure_page(cookies, expires, account_id=account_id,
+                             thread_url=thread_url, allow_renew=False)
+            deadline = time.time() + 10.0
+            ready = False
+            while time.time() < deadline:
+                try:
+                    if self.page.js("!!(document.querySelector('textarea') && !document.querySelector('textarea').disabled)"):
+                        ready = True
+                        break
+                except Exception:
+                    pass
+                time.sleep(0.1)
+            if not ready:
+                raise MuseGenerationError("插话注入：输入框未就绪")
+            clicked = self._send(prompt)
+            if clicked not in ("clicked", "enter-sent"):
+                raise MuseGenerationError("插话注入：发送未确认")
+            log.info("【插话注入】已发送到固定会话")
+        except Exception:
+            self._close_page()
+            raise
 
     def refresh(self, cookies: dict, expires: dict | None = None, account_id: str | None = None):
         self._close_page()
@@ -2282,7 +2342,8 @@ class MuseEngine:
         self.last_thread_url = None
         pinned = bool(thread_url)
         self.ensure_page(cookies, expires, account_id=account_id, thread_url=thread_url)
-        self.reset_thread(for_chat=True, pinned=pinned, thread_url=thread_url)
+        self.reset_thread(for_chat=True, pinned=pinned, thread_url=thread_url,
+                          hot=bool(getattr(self._ensure_local(), "page_hot_reused", False)))
         refs = list(reference_images or [])
         upload = self._attach_images(refs) if refs else None
         try:

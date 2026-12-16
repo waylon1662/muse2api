@@ -255,7 +255,7 @@ class EngineChatAttachTests(unittest.TestCase):
         out, ensure, reset, attach = self._run([DATA_URL])
         self.assertEqual(out, self.chunks)
         ensure.assert_called_once()
-        reset.assert_called_once_with(for_chat=True, pinned=False, thread_url=None)  # fork signature
+        reset.assert_called_once_with(for_chat=True, pinned=False, thread_url=None, hot=False)  # fork signature
         attach.assert_called_once_with([DATA_URL])
         self.assertFalse(os.path.exists(self.upload_dir))
 

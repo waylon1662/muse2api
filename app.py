@@ -38,6 +38,7 @@ import logging
 import os
 import re
 import queue
+from concurrent.futures import ThreadPoolExecutor
 import threading
 import time
 import uuid
@@ -274,6 +275,130 @@ class _PinLockRegistry:
 
 
 PIN_LOCKS = _PinLockRegistry()
+
+
+PIN_HOT_IDLE_SECONDS = 315360000.0  # Carter: 热页不关
+
+
+class _PinHotPageRegistry:
+    """每 pin 一个常驻单线程 executor，保住 engine 的线程局部热页面。
+
+    engine.page/context 是线程局部的：以前 safe_chat_stream 每轮新开线程、
+    结束关页面，热页从不存活，每条消息都要重新导航+等 hydration。
+    现在同一 (key_id, user) 的轮次都提交到同一个单线程 executor，
+    页面/context 跨轮复用；串行仍由 PIN_LOCKS 保证，顺序不变。
+    成功轮次不关页面；出错、空闲 10 分钟、账号禁用/删除、账号变更时
+    在该 executor 线程里关页面并销毁 executor，下一轮重开。
+    """
+
+    def __init__(self, idle_seconds: float = PIN_HOT_IDLE_SECONDS):
+        self.idle_seconds = idle_seconds
+        self._guard = threading.Lock()
+        self._entries: dict[tuple[str, str], dict] = {}
+
+    def _retire(self, entry: dict):
+        timer = entry.get("timer")
+        if timer is not None:
+            timer.cancel()
+        ex = entry["executor"]
+        try:
+            ex.submit(engine.close_current_page)
+        except RuntimeError:
+            pass
+        ex.shutdown(wait=False)
+
+    def executor_for(self, key_id: str, user: str, account_id: str | None):
+        k = (key_id, user)
+        with self._guard:
+            entry = self._entries.get(k)
+            if entry is not None and not entry["busy"]:
+                idle = time.monotonic() - entry["last_used"]
+                if entry["account_id"] != account_id or idle >= self.idle_seconds:
+                    self._entries.pop(k, None)
+                    self._retire(entry)
+                    entry = None
+            if entry is None:
+                entry = {
+                    "executor": ThreadPoolExecutor(
+                        max_workers=1, thread_name_prefix=f"pin-hot-{user}"),
+                    "account_id": account_id,
+                    "last_used": time.monotonic(),
+                    "busy": False,
+                    "timer": None,
+                }
+                self._entries[k] = entry
+            if entry.get("timer") is not None:
+                entry["timer"].cancel()
+                entry["timer"] = None
+            entry["busy"] = True
+            return entry["executor"]
+
+    def finish(self, key_id: str, user: str, keep: bool):
+        k = (key_id, user)
+        with self._guard:
+            entry = self._entries.get(k)
+            if entry is None:
+                return
+            entry["busy"] = False
+            entry["last_used"] = time.monotonic()
+            if not keep:
+                self._entries.pop(k, None)
+                # 出错路径 worker 已关页面；这里只销毁线程（_retire 再关一次无害）。
+                self._retire(entry)
+                return
+            timer = threading.Timer(self.idle_seconds, self._expire, args=(k,))
+            timer.daemon = True
+            entry["timer"] = timer
+            timer.start()
+
+    def _expire(self, k: tuple[str, str]):
+        with self._guard:
+            entry = self._entries.get(k)
+            if entry is None or entry["busy"]:
+                return
+            if time.monotonic() - entry["last_used"] < self.idle_seconds:
+                return
+            self._entries.pop(k, None)
+            self._retire(entry)
+
+    def close_for_account(self, account_id: str):
+        with self._guard:
+            keys = [k for k, e in self._entries.items()
+                    if e["account_id"] == account_id]
+            entries = [self._entries.pop(k) for k in keys]
+        for entry in entries:
+            self._retire(entry)
+
+    def close_all(self):
+        with self._guard:
+            entries = list(self._entries.values())
+            self._entries.clear()
+        for entry in entries:
+            self._retire(entry)
+
+
+PIN_HOT_PAGES = _PinHotPageRegistry()
+
+# 插话注入：仅 carter-group。上一轮生成中（pin 锁被占）时新消息不排队，
+# 独立页面注入同一会话（steering）；注入之间短锁串行，保证发送顺序。
+STEER_USER = "carter-group"
+INJECT_LOCKS = _PinLockRegistry()
+# 注入页面同样常驻预热：每 pin 一个注入专用单线程 executor，页面/context
+# 跨注入复用（idle 不关，与主热页一致），注入只等 textarea 就绪即可发送，
+# 省掉每次冷开页面导航。出错关页重开；账号禁用/删除/变更时关闭。
+INJECT_PAGES = _PinHotPageRegistry()
+# 主轮次“已发送”信号：注入等它，避免主轮次还没发出、注入先到造成乱序。
+_STEER_SENT: dict[tuple[str, str], threading.Event] = {}
+_STEER_SENT_GUARD = threading.Lock()
+
+
+def _steer_sent_event(key_id: str, user: str) -> threading.Event:
+    with _STEER_SENT_GUARD:
+        ev = _STEER_SENT.get((key_id, user))
+        if ev is None:
+            ev = threading.Event()
+            _STEER_SENT[(key_id, user)] = ev
+        return ev
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -542,6 +667,37 @@ def _save_pin_thread(pin: dict | None, account_id: str | None):
         log.warning("保存固定会话映射失败: %s", exc)
 
 
+def _steer_inject(cookies, prompt, expires, timeout, account_id, pin):
+    """注入分支：不抢账号租约、不轮询回复、不写 cookie/pin 映射。"""
+    inject_lock = INJECT_LOCKS.lock_for(pin["key_id"], pin["user"])
+    if not inject_lock.acquire(timeout=timeout):
+        raise MuseGenerationError("插话注入等待超时")
+    try:
+        # 等主轮次确实已发送（首字到达）再注入，保顺序；超时则照常注入不丢消息。
+        _steer_sent_event(pin["key_id"], pin["user"]).wait(timeout=min(timeout, 60))
+        def _inject():
+            # 在注入专用常驻线程里执行：engine 页面是线程局部的，
+            # 同一 pin 的注入都落在同一线程，注入页跨次复用。
+            keep = False
+            try:
+                if account_id:
+                    _bind_account_proxy(store.get_account(account_id) or {})
+                try:
+                    engine.start()
+                    engine.inject_message(cookies, prompt, expires,
+                                          account_id=account_id,
+                                          thread_url=pin.get("thread_url"))
+                    keep = True
+                finally:
+                    _clear_account_proxy()
+            finally:
+                INJECT_PAGES.finish(pin["key_id"], pin["user"], keep)
+        INJECT_PAGES.executor_for(pin["key_id"], pin["user"], account_id).submit(_inject).result(timeout=timeout)
+    finally:
+        inject_lock.release()
+    yield "已收到，正在处理。"
+
+
 def safe_chat_stream(cookies: dict, prompt: str, expires: dict | None,
                      timeout: int, account_id: str | None, pin: dict | None = None,
                      reference_images: list[str] | None = None):
@@ -558,8 +714,18 @@ def safe_chat_stream(cookies: dict, prompt: str, expires: dict | None,
     q = queue.Queue(maxsize=100)
     stop_event = threading.Event()
     pin_lock = PIN_LOCKS.lock_for(pin["key_id"], pin["user"]) if pin else None
-    if pin_lock is not None and not pin_lock.acquire(timeout=timeout):
-        raise MuseGenerationError("同一会话正在被上一轮调用占用，请稍后再试")
+    steer = bool(pin and pin.get("user") == STEER_USER and pin.get("thread_url")
+                 and not reference_images)
+    if pin_lock is not None:
+        if steer:
+            if not pin_lock.acquire(blocking=False):
+                # 上一轮生成中：插话注入，不等回复完成。
+                yield from _steer_inject(cookies, prompt, expires, timeout,
+                                         account_id, pin)
+                return
+            _steer_sent_event(pin["key_id"], pin["user"]).clear()
+        elif not pin_lock.acquire(timeout=timeout):
+            raise MuseGenerationError("同一会话正在被上一轮调用占用，请稍后再试")
 
     def worker():
         cur_id = account_id
@@ -570,6 +736,7 @@ def safe_chat_stream(cookies: dict, prompt: str, expires: dict | None,
         slot_acquired = False
         pin_thread_url = (pin or {}).get("thread_url")
         pin_invalidated = False
+        succeeded = False
         try:
             slot_acquired = GEN_LOCK.acquire(timeout=timeout)
             if not slot_acquired:
@@ -629,6 +796,8 @@ def safe_chat_stream(cookies: dict, prompt: str, expires: dict | None,
                         skip_send_if_present=False,
                         reference_images=reference_images,
                     ):
+                        if not yielded and pin:
+                            _steer_sent_event(pin["key_id"], pin["user"]).set()
                         yielded = True
                         q.put(("data", chunk))
                         if stop_event.is_set():
@@ -638,6 +807,7 @@ def safe_chat_stream(cookies: dict, prompt: str, expires: dict | None,
                     if cur_id:
                         store.mark(cur_id, True, "")
                         _sync_cookies(cur_id)
+                    succeeded = True
                     return
                 except MuseAuthError as exc:
                     last_exc = exc
@@ -672,21 +842,34 @@ def safe_chat_stream(cookies: dict, prompt: str, expires: dict | None,
         except Exception as exc:
             q.put(("error", exc))
         finally:
+            # pin 成功轮次保留热页面（常驻 executor 线程里），下一轮直接复用；
+            # 出错/被放弃/非 pin 仍关页面。cookie 同步已在成功路径做完。
+            keep_hot = bool(pin) and succeeded
             try:
                 if leased_id:
                     ACCOUNT_POOL.release(leased_id)
-                engine.close_current_page()
+                if not keep_hot:
+                    engine.close_current_page()
             except Exception as exc:
                 log.warning("对话清理失败: %s", type(exc).__name__)
+                keep_hot = False
             finally:
                 try:
                     _clear_account_proxy()
                 finally:
+                    if pin:
+                        _steer_sent_event(pin["key_id"], pin["user"]).set()
+                        PIN_HOT_PAGES.finish(pin["key_id"], pin["user"], keep_hot)
                     if slot_acquired:
                         GEN_LOCK.release()
                     q.put(("done", None))
 
-    threading.Thread(target=worker, daemon=True).start()
+    if pin:
+        # 同一 pin 固定在同一个单线程 executor：页面/context 跨轮存活，
+        # 且与 PIN_LOCKS 一起保证严格串行顺序。
+        PIN_HOT_PAGES.executor_for(pin["key_id"], pin["user"], account_id).submit(worker)
+    else:
+        threading.Thread(target=worker, daemon=True).start()
 
     try:
         while True:
@@ -2650,8 +2833,14 @@ def patch_account(aid: str, req: AccountPatch, _=Depends(auth)):
                     changes["proxy_status"] = dict(receipt["result"])
                     changes["note"] = "代理配置已保存，账号浏览器状态待测试"
                 engine._last_http_renew.pop(aid, None)
+                # 代理变更：主热页与注入页都按旧出口开的，关掉重开。
+                PIN_HOT_PAGES.close_for_account(aid)
+                INJECT_PAGES.close_for_account(aid)
             _PROXY_TEST_RECEIPTS.pop(aid, None)
         acc = store.update_account(aid, **changes)
+        if req.enabled is False:
+            PIN_HOT_PAGES.close_for_account(aid)
+            INJECT_PAGES.close_for_account(aid)
         return store.public_account(acc)
 
 
@@ -2714,6 +2903,8 @@ def del_account(aid: str, _=Depends(auth)):
         raise HTTPException(404, "账号不存在")
     with ACCOUNT_POOL.cond:
         _PROXY_TEST_RECEIPTS.pop(aid, None)
+    PIN_HOT_PAGES.close_for_account(aid)
+    INJECT_PAGES.close_for_account(aid)
     return {"deleted": True, "id": aid}
 
 
