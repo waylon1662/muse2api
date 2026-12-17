@@ -1180,10 +1180,20 @@ class MuseEngine:
         except Exception as e:  # noqa: BLE001
             log.warning("保存轮换后的 cookie 失败 %s: %s", account_id, e)
 
+    def set_frozen(self, frozen: bool):
+        """空闲冻结页面降 CPU；用前解冻。失败不影响主流程。"""
+        try:
+            if self.page is not None:
+                self.page.send("Page.setWebLifecycleState",
+                               {"state": "frozen" if frozen else "active"})
+        except Exception:
+            pass
+
     def ensure_page(self, cookies: dict, expires: dict | None = None, account_id: str | None = None,
                     thread_url: str | None = None, allow_renew: bool = True):
         """打开可用的聊天页。thread_url 给出时导航到该固定会话（而不是 /thread/new）；
         落点不是目标会话时抛 PinnedThreadGoneError，调用方丢弃旧映射后重开。"""
+        self.set_frozen(False)
         resolver = getattr(self, "proxy_resolver", None)
         local = self._ensure_local()
         # A lease snapshots routing; a concurrent config edit must never change its exit.
