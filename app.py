@@ -702,6 +702,31 @@ def _steer_inject(cookies, prompt, expires, timeout, account_id, pin):
     yield "已收到，正在处理。"
 
 
+def _prewarm_steer_pages():
+    """启动后预热主页面与注入页，免部署后第一条消息冷启动。"""
+    try:
+        pin = _resolve_pin(STEER_USER)
+        if not pin or not pin.get("account") or not pin.get("thread_url"):
+            return
+        acc = pin["account"]
+        pin_arg = {"key_id": pin["key_id"], "user": pin["user"],
+                   "thread_url": pin.get("thread_url")}
+        def _warm():
+            _bind_account_proxy(acc)
+            try:
+                engine.start()
+                engine.is_generating(acc.get("cookies") or {}, acc.get("cookies_exp"),
+                                     account_id=acc["id"],
+                                     thread_url=pin.get("thread_url"))
+            finally:
+                _clear_account_proxy()
+        INJECT_PAGES.executor_for(pin["key_id"], pin["user"], acc["id"]).submit(_warm).result(timeout=120)
+        PIN_HOT_PAGES.executor_for(pin["key_id"], pin["user"], acc["id"]).submit(_warm).result(timeout=120)
+        log.info("【预热】主页面与注入页已预热")
+    except Exception as exc:  # noqa: BLE001
+        log.warning("【预热】失败: %s", exc)
+
+
 def safe_chat_stream(cookies: dict, prompt: str, expires: dict | None,
                      timeout: int, account_id: str | None, pin: dict | None = None,
                      reference_images: list[str] | None = None):
@@ -740,9 +765,13 @@ def safe_chat_stream(cookies: dict, prompt: str, expires: dict | None,
                     pin["key_id"], pin["user"], account_id).submit(_check).result(timeout=15)
             except Exception:
                 generating = None
+            last_end = _STEER_LAST_MAIN_END.get((pin["key_id"], pin["user"]), 0.0)
             if generating is None:
-                last_end = _STEER_LAST_MAIN_END.get((pin["key_id"], pin["user"]), 0.0)
                 generating = time.monotonic() - last_end < STEER_GRACE_SECONDS
+            else:
+                # 页面查不到生成状态时（工具执行期间 Stop 按钮可能消失），
+                # 宽限期内仍走注入。
+                generating = generating or (time.monotonic() - last_end < STEER_GRACE_SECONDS)
             if generating:
                 yield from _steer_inject(cookies, prompt, expires, timeout,
                                          account_id, pin)
@@ -3800,6 +3829,7 @@ async def _startup():
         _persist_env("MUSE2API_KEY", new_key)
         log.info("🔑 未检测到 MUSE2API_KEY，已自动生成初始密钥: %s", new_key)
     asyncio.create_task(_keepalive_loop())
+    threading.Thread(target=_prewarm_steer_pages, daemon=True).start()
 
 
 @app.on_event("shutdown")
