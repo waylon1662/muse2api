@@ -390,6 +390,10 @@ INJECT_PAGES = _PinHotPageRegistry()
 # 主轮次“已发送”信号：注入等它，避免主轮次还没发出、注入先到造成乱序。
 _STEER_SENT: dict[tuple[str, str], threading.Event] = {}
 _STEER_SENT_GUARD = threading.Lock()
+# 主轮次刚结束的宽限期：muse2api 判定回复结束早于 Finch 真正回复完
+# （工具调用/推送还在进行），此期间新消息仍走注入，避免走慢的主页面。
+STEER_GRACE_SECONDS = 120.0
+_STEER_LAST_MAIN_END: dict[tuple[str, str], float] = {}
 
 
 def _steer_sent_event(key_id: str, user: str) -> threading.Event:
@@ -718,6 +722,31 @@ def safe_chat_stream(cookies: dict, prompt: str, expires: dict | None,
                  and not reference_images)
     if pin_lock is not None:
         if steer:
+            # 实时判断：查注入页上会话是否正在生成（Stop 按钮）。
+            # 查不到时退回宽限期判断。
+            generating = None
+            try:
+                def _check():
+                    if account_id:
+                        _bind_account_proxy(store.get_account(account_id) or {})
+                    try:
+                        engine.start()
+                        return engine.is_generating(
+                            cookies, expires, account_id=account_id,
+                            thread_url=pin.get("thread_url"))
+                    finally:
+                        _clear_account_proxy()
+                generating = INJECT_PAGES.executor_for(
+                    pin["key_id"], pin["user"], account_id).submit(_check).result(timeout=15)
+            except Exception:
+                generating = None
+            if generating is None:
+                last_end = _STEER_LAST_MAIN_END.get((pin["key_id"], pin["user"]), 0.0)
+                generating = time.monotonic() - last_end < STEER_GRACE_SECONDS
+            if generating:
+                yield from _steer_inject(cookies, prompt, expires, timeout,
+                                         account_id, pin)
+                return
             if not pin_lock.acquire(blocking=False):
                 # 上一轮生成中：插话注入，不等回复完成。
                 yield from _steer_inject(cookies, prompt, expires, timeout,
@@ -883,6 +912,8 @@ def safe_chat_stream(cookies: dict, prompt: str, expires: dict | None,
     finally:
         stop_event.set()
         if pin_lock is not None:
+            if pin and pin.get("user") == STEER_USER:
+                _STEER_LAST_MAIN_END[(pin["key_id"], pin["user"])] = time.monotonic()
             pin_lock.release()
 
 

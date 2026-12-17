@@ -1361,6 +1361,21 @@ class MuseEngine:
             self._close_page()
             raise
 
+    def is_generating(self, cookies: dict, expires: dict | None = None,
+                      account_id: str | None = None, thread_url: str | None = None) -> bool:
+        """实时查固定会话是否正在生成（Stop 按钮存在）。只读页面，不发消息。"""
+        js = ("!!(document.querySelector('[data-testid=\"hatch-composer-stop-button\"]')"
+              " || document.querySelector('button[aria-label*=\"Stop\" i]'))")
+        # 热页快速路径：页面已在该会话上时直接查，省 ensure_page 的检查。
+        try:
+            if self.page is not None and thread_url and thread_url in (self.page.js("location.href") or ""):
+                return bool(self.page.js(js))
+        except Exception:
+            pass
+        self.ensure_page(cookies, expires, account_id=account_id,
+                         thread_url=thread_url, allow_renew=False)
+        return bool(self.page.js(js))
+
     def refresh(self, cookies: dict, expires: dict | None = None, account_id: str | None = None):
         self._close_page()
         return self.ensure_page(cookies, expires, account_id=account_id)
