@@ -721,7 +721,6 @@ def _steer_inject(cookies, prompt, expires, timeout, account_id, pin):
                     _clear_account_proxy()
             finally:
                 INJECT_PAGES.finish(pin["key_id"], pin["user"], keep)
-                _schedule_idle_freeze(pin["key_id"], pin["user"], account_id)
         INJECT_PAGES.executor_for(pin["key_id"], pin["user"], account_id).submit(_inject).result(timeout=timeout)
     finally:
         inject_lock.release()
@@ -750,7 +749,6 @@ def _prewarm_steer_pages():
                 _clear_account_proxy()
         INJECT_PAGES.executor_for(pin["key_id"], pin["user"], acc["id"]).submit(_warm).result(timeout=120)
         PIN_HOT_PAGES.executor_for(pin["key_id"], pin["user"], acc["id"]).submit(_warm).result(timeout=120)
-        _schedule_idle_freeze(pin["key_id"], pin["user"], acc["id"])
         log.info("【预热】主页面与注入页已预热")
     except Exception as exc:  # noqa: BLE001
         log.warning("【预热】失败: %s", exc)
@@ -947,7 +945,6 @@ def safe_chat_stream(cookies: dict, prompt: str, expires: dict | None,
                     if pin:
                         _steer_sent_event(pin["key_id"], pin["user"]).set()
                         PIN_HOT_PAGES.finish(pin["key_id"], pin["user"], keep_hot)
-                        _schedule_idle_freeze(pin["key_id"], pin["user"], account_id)
                     if slot_acquired:
                         GEN_LOCK.release()
                     q.put(("done", None))
