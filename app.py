@@ -703,7 +703,7 @@ def _steer_inject(cookies, prompt, expires, timeout, account_id, pin):
         raise MuseGenerationError("插话注入等待超时")
     try:
         # 等主轮次确实已发送（首字到达）再注入，保顺序；超时则照常注入不丢消息。
-        _steer_sent_event(pin["key_id"], pin["user"]).wait(timeout=min(timeout, 60))
+        _steer_sent_event(pin["key_id"], pin["user"]).wait(timeout=min(timeout, 3))
         def _inject():
             # 在注入专用常驻线程里执行：engine 页面是线程局部的，
             # 同一 pin 的注入都落在同一线程，注入页跨次复用。
@@ -799,6 +799,8 @@ def safe_chat_stream(cookies: dict, prompt: str, expires: dict | None,
                 # 页面查不到生成状态时（工具执行期间 Stop 按钮可能消失），
                 # 宽限期内仍走注入。
                 generating = generating or (time.monotonic() - last_end < STEER_GRACE_SECONDS)
+            log.info("【插话判断】generating=%s grace_age=%.1f", generating,
+                     time.monotonic() - last_end if last_end else -1)
             if generating:
                 yield from _steer_inject(cookies, prompt, expires, timeout,
                                          account_id, pin)
