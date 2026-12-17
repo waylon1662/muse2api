@@ -403,6 +403,31 @@ def _steer_sent_event(key_id: str, user: str) -> threading.Event:
             ev = threading.Event()
             _STEER_SENT[(key_id, user)] = ev
         return ev
+
+# 空闲冻结：活跃后 5 分钟无新消息才冻结页面降 CPU；活跃期间不冻，不拖慢回复。
+IDLE_FREEZE_SECONDS = 300.0
+_IDLE_FREEZE_GEN: dict[tuple[str, str], int] = {}
+_IDLE_FREEZE_GUARD = threading.Lock()
+
+
+def _schedule_idle_freeze(key_id: str, user: str, account_id):
+    with _IDLE_FREEZE_GUARD:
+        gen = _IDLE_FREEZE_GEN.get((key_id, user), 0) + 1
+        _IDLE_FREEZE_GEN[(key_id, user)] = gen
+    def _fire():
+        with _IDLE_FREEZE_GUARD:
+            if _IDLE_FREEZE_GEN.get((key_id, user)) != gen:
+                return
+        for reg in (PIN_HOT_PAGES, INJECT_PAGES):
+            try:
+                reg.executor_for(key_id, user, account_id).submit(
+                    lambda: engine.set_frozen(True))
+            except Exception:
+                pass
+        log.info("【空闲冻结】页面已冻结")
+    threading.Timer(IDLE_FREEZE_SECONDS, _fire).start()
+
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -696,6 +721,7 @@ def _steer_inject(cookies, prompt, expires, timeout, account_id, pin):
                     _clear_account_proxy()
             finally:
                 INJECT_PAGES.finish(pin["key_id"], pin["user"], keep)
+                _schedule_idle_freeze(pin["key_id"], pin["user"], account_id)
         INJECT_PAGES.executor_for(pin["key_id"], pin["user"], account_id).submit(_inject).result(timeout=timeout)
     finally:
         inject_lock.release()
@@ -724,6 +750,7 @@ def _prewarm_steer_pages():
                 _clear_account_proxy()
         INJECT_PAGES.executor_for(pin["key_id"], pin["user"], acc["id"]).submit(_warm).result(timeout=120)
         PIN_HOT_PAGES.executor_for(pin["key_id"], pin["user"], acc["id"]).submit(_warm).result(timeout=120)
+        _schedule_idle_freeze(pin["key_id"], pin["user"], acc["id"])
         log.info("【预热】主页面与注入页已预热")
     except Exception as exc:  # noqa: BLE001
         log.warning("【预热】失败: %s", exc)
@@ -920,6 +947,7 @@ def safe_chat_stream(cookies: dict, prompt: str, expires: dict | None,
                     if pin:
                         _steer_sent_event(pin["key_id"], pin["user"]).set()
                         PIN_HOT_PAGES.finish(pin["key_id"], pin["user"], keep_hot)
+                        _schedule_idle_freeze(pin["key_id"], pin["user"], account_id)
                     if slot_acquired:
                         GEN_LOCK.release()
                     q.put(("done", None))
