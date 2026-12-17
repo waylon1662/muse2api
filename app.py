@@ -702,8 +702,8 @@ def _steer_inject(cookies, prompt, expires, timeout, account_id, pin):
     if not inject_lock.acquire(timeout=timeout):
         raise MuseGenerationError("插话注入等待超时")
     try:
-        # 等主轮次确实已发送（首字到达）再注入，保顺序；超时则照常注入不丢消息。
-        _steer_sent_event(pin["key_id"], pin["user"]).wait(timeout=min(timeout, 3))
+        # 不等主轮次信号：走到注入说明页面已在生成，主消息必然已发出。
+        pass
         def _inject():
             # 在注入专用常驻线程里执行：engine 页面是线程局部的，
             # 同一 pin 的注入都落在同一线程，注入页跨次复用。
