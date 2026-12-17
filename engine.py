@@ -1366,7 +1366,11 @@ class MuseEngine:
             clicked = self._send(prompt)
             if clicked not in ("clicked", "enter-sent"):
                 raise MuseGenerationError("插话注入：发送未确认")
-            log.info("【插话注入】已发送到固定会话")
+            try:
+                left = self.page.js("(document.querySelector('textarea')||{value:''}).value.length")
+            except Exception:
+                left = -1
+            log.info("【插话注入】已发送到固定会话 输入框残留=%s", left)
         except Exception:
             self._close_page()
             raise

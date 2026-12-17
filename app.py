@@ -720,8 +720,8 @@ def _steer_inject(cookies, prompt, expires, timeout, account_id, pin):
                 finally:
                     _clear_account_proxy()
             finally:
-                INJECT_PAGES.finish(pin["key_id"], pin["user"], keep)
-        INJECT_PAGES.executor_for(pin["key_id"], pin["user"], account_id).submit(_inject).result(timeout=timeout)
+                PIN_HOT_PAGES.finish(pin["key_id"], pin["user"], keep)
+        PIN_HOT_PAGES.executor_for(pin["key_id"], pin["user"], account_id).submit(_inject).result(timeout=timeout)
     finally:
         inject_lock.release()
     yield "已收到，正在处理。"
@@ -747,7 +747,6 @@ def _prewarm_steer_pages():
                     engine.set_frozen(True)
             finally:
                 _clear_account_proxy()
-        INJECT_PAGES.executor_for(pin["key_id"], pin["user"], acc["id"]).submit(_warm).result(timeout=120)
         PIN_HOT_PAGES.executor_for(pin["key_id"], pin["user"], acc["id"]).submit(_warm).result(timeout=120)
         log.info("【预热】主页面与注入页已预热")
     except Exception as exc:  # noqa: BLE001
@@ -774,43 +773,10 @@ def safe_chat_stream(cookies: dict, prompt: str, expires: dict | None,
                  and not reference_images)
     if pin_lock is not None:
         if steer:
-            # 实时判断：查注入页上会话是否正在生成（Stop 按钮）。
-            # 查不到时退回宽限期判断。
-            generating = None
-            try:
-                def _check():
-                    if account_id:
-                        _bind_account_proxy(store.get_account(account_id) or {})
-                    try:
-                        engine.start()
-                        return engine.is_generating(
-                            cookies, expires, account_id=account_id,
-                            thread_url=pin.get("thread_url"))
-                    finally:
-                        _clear_account_proxy()
-                generating = INJECT_PAGES.executor_for(
-                    pin["key_id"], pin["user"], account_id).submit(_check).result(timeout=15)
-            except Exception:
-                generating = None
-            last_end = _STEER_LAST_MAIN_END.get((pin["key_id"], pin["user"]), 0.0)
-            if generating is None:
-                generating = time.monotonic() - last_end < STEER_GRACE_SECONDS
-            else:
-                # 页面查不到生成状态时（工具执行期间 Stop 按钮可能消失），
-                # 宽限期内仍走注入。
-                generating = generating or (time.monotonic() - last_end < STEER_GRACE_SECONDS)
-            log.info("【插话判断】generating=%s grace_age=%.1f", generating,
-                     time.monotonic() - last_end if last_end else -1)
-            if generating:
-                yield from _steer_inject(cookies, prompt, expires, timeout,
-                                         account_id, pin)
-                return
-            if not pin_lock.acquire(blocking=False):
-                # 上一轮生成中：插话注入，不等回复完成。
-                yield from _steer_inject(cookies, prompt, expires, timeout,
-                                         account_id, pin)
-                return
-            _steer_sent_event(pin["key_id"], pin["user"]).clear()
+            # 单页面只发送：不判断生成、不等回复，串行发进固定会话。
+            yield from _steer_inject(cookies, prompt, expires, timeout,
+                                     account_id, pin)
+            return
         elif not pin_lock.acquire(timeout=timeout):
             raise MuseGenerationError("同一会话正在被上一轮调用占用，请稍后再试")
 
