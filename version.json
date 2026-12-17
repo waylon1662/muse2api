@@ -1,15 +1,17 @@
 {
-  "version": "1.6.15",
-  "updated_at": "2026-12-13",
+  "version": "1.6.17",
+  "updated_at": "2026-12-17",
   "repo": "https://github.com/waylon1662/muse2api",
   "highlights": [
-    "1.6.15：修复视频懒加载取片与内置通道拦截（#81/#82/#86/#79）+ 双层静默保活 One-Tap 30d/90d 自动免密续签。适配 muse.ai 12 月视频封面懒加载改版（自动点开查看器提取真实 <video> 流）与内置通道确认提示，修复中文首帧回复误判；打通原生 One-Tap 免密续签协议，在 hatch_sess(<15天)/device(<15天)/one_tap(<30天) 临期或 401 时按账号独立代理自动续满 30 天登录态与 90 天免密令牌。",
-    "多模态对话与稳定性增强：/v1/chat/completions 与 /v1/responses 支持 image_url / input_image 真实看图上传（#22/#77）；修复助手后台检索超过 5 秒提前断流（#61/#85）及弱网单次导航卡住干等超时（#84）；新增 Windows 10/11 裸机一键控制脚本（#59）；修复 CDP __Host- Cookie 注入、伪造 7 天有效期回写、真实 min(hatch_vml, hatch_sess) 寿命徽标与 Store RLock/写盘节流。",
-    "只需更新服务，浏览器扩展保持 1.0.3、油猴脚本保持 1.1.2 无需升级（旧版扩展用户仍须在每个浏览器配置中手动加载升级至 1.0.3）。"
+    "1.6.17：适配 Meta 12 月 16 日发布的 Muse Video 2 / Muse Image 2。Muse 网页已换成新模型：视频单段 4–30 秒（实测 20 秒、30 秒原样出片，720P / 24fps / 原生音画同步），网关时长范围放开到 4–30 秒（超出自动收紧到边界）；新增官方模型名 muse-video-2.0 / muse-image-2.0（及 muse-video-2 / muse-image-2 别名），与 muse-video / muse-image 走同一条网页通道。",
+    "视频画幅补全：Muse Video 2 支持的 21:9 / 16:9 / 4:3 / 1:1 / 3:4 / 9:16 六种比例都会写进生成指令（以前只认 9:16 与 16:9，1:1 等比例会变成横屏）；size 传 1280x720 这类尺寸时按最接近的比例处理。",
+    "新的素材写法与视频编辑模式：提示词可直接用官方 @Image1 / @Video1 / @Audio1 指代附件（旧的 [图1] / [视频1] 继续可用，附件对照同时给出两种写法）；/v1/videos 新增 video_mode：edit 按要求修改参考视频且不续拍（参考视频自动排第一个附件，解决「换人 / 换装后不认原视频」），extend 接着参考视频结尾往下拍。",
+    "只需更新服务，浏览器扩展保持 1.0.3、油猴脚本保持 1.1.2 无需升级。"
   ],
   "highlights_en": [
-    "1.6.15: lazy-loaded video viewer extraction & built-in channel auto-pick (#81/#82/#86/#79) + native One-Tap 30d/90d silent session renewal. Adapts to muse.ai's poster-only video cards (extracting real <video> streams from the viewer dialog) and built-in channel prompts; fixes Chinese first-frame status replies; proactively and reactively (on HTTP 401) renews hatch_sess (+30d) and __Host-hatch_one_tap (+90d) over each account's isolated proxy.",
-    "Multimodal chat & reliability: /v1/chat/completions and /v1/responses now upload image_url / input_image inputs (#22/#77); fixes premature 5s stream cutoff during multi-stage assistant retrieval (#61/#85) and adds two-stage Page.navigate retry on stalled loads (#84); adds Windows 10/11 bare-metal control scripts (#59); fixes CDP __Host- cookie injection, min(hatch_vml, hatch_sess) expiry badges, Store RLock safety, and progress disk-write throttling.",
-    "Update the service only; browser extension 1.0.3 and userscript 1.1.2 are unchanged (older installs must still manually reload 1.0.3 in every browser profile)."
+    "1.6.17: support for Meta's Muse Video 2 / Muse Image 2 (released Dec 16). The Muse web app now runs the new models: single video clips of 4–30 s (20 s and 30 s verified, 720p / 24 fps with native audio). The gateway now accepts 4–30 s durations (out-of-range values are clamped) and lists the official model ids muse-video-2.0 / muse-image-2.0 (aliases muse-video-2 / muse-image-2), served by the same web channel as muse-video / muse-image.",
+    "All six Muse Video 2 aspect ratios (21:9 / 16:9 / 4:3 / 1:1 / 3:4 / 9:16) now reach the generation prompt; previously only 9:16 and 16:9 did, so 1:1 requests came back landscape. Pixel sizes such as 1280x720 map to the nearest ratio.",
+    "Official reference tags and video edit mode: prompts may use @Image1 / @Video1 / @Audio1 (legacy [图1] / [视频1] still work; the attachment legend lists both). /v1/videos adds video_mode: edit changes the reference video without continuing it (the reference video is uploaded first, fixing face/outfit swaps that ignored the source video), extend continues from the end of the reference video.",
+    "Update the service only; browser extension 1.0.3 and userscript 1.1.2 are unchanged."
   ]
 }

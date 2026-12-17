@@ -649,7 +649,7 @@
       <span class="live" id="live"><span class="led"></span>自动刷新</span>
       <span class="keybox" id="keyBox">
         <span class="lbl" id="keyLbl">API Key</span>
-        <input id="key" type="password" placeholder="粘贴 m2a_ 开头的密钥" autocomplete="off">
+        <input id="key" type="password" placeholder="粘贴 API Key" autocomplete="off">
         <button class="ghost mini" onclick="saveKey()">保存</button>
       </span>
       <select id="langSel" class="langsel" data-no-i18n onchange="setLang(this.value)" title="Language / 语言">
@@ -741,8 +741,8 @@
       <b>需要先填入 API Key，页面才能读到数据</b><br>
       <span style="color:var(--muted)">
         API Key 是这个服务自己的「访问密码」，用来防止别人白用你的 Muse 账号额度。
-        它<b style="color:var(--text)">不是</b> Muse 的账号密码，是部署时自动生成的一串随机字符（以 <code>m2a_</code> 开头）。<br>
-        把它粘贴到右上角的输入框，点「保存」即可 —— 浏览器会记住，下次不用再输。
+        它<b style="color:var(--text)">不是</b> Muse 的账号密码，是部署时自动生成的一串随机字符。<br>
+        粘贴后自动验证，仅在本页生效。点击「保存」或按回车，下次打开时自动使用。
       </span>
     </div>
   </div>
@@ -1644,7 +1644,7 @@ const I18N_EN = {
   "账号": "Accounts",
   "浏览器": "Browser",
   "自动刷新": "Auto refresh",
-  "粘贴 m2a_ 开头的密钥": "Paste the key starting with m2a_",
+  "粘贴 API Key": "Paste API Key",
   "保存": "Save",
   "检测到 muse2api 官方仓库发布了新版本更新！": "A new muse2api version has been released in the official repository!",
   "新版本": "New version",
@@ -1853,6 +1853,11 @@ const I18N_EN = {
   "一只戴宇航头盔的柴犬，赛博朋克风格，霓虹灯背景": "A Shiba Inu wearing a space helmet, cyberpunk style, neon background",
   "一只橙色小猫在草地上慢慢走动，阳光明媚": "An orange kitten slowly walking on the grass on a sunny day",
   "✓ 已登录": "✓ Logged in",
+  "API Key 无效": "Invalid API Key",
+  "已验证，仅本页有效。点击「保存」可记住密钥": "Verified for this page. Click Save to remember the key.",
+  "密钥无效，请检查粘贴的内容": "Invalid key. Check the pasted value.",
+  "无法验证密钥，请稍后重试": "Unable to verify the key. Please try again.",
+  "本页已登录，浏览器未能保存密钥": "Signed in for this page. Your browser could not save the key.",
   "API Key 必填": "API Key required",
   "已清除 API Key": "API Key cleared",
   "API Key 已保存到本机浏览器，下次打开自动带上": "API Key saved in this browser; it will be used automatically next time",
@@ -1902,6 +1907,9 @@ const I18N_EN = {
   "禁用": "Disable",
   "改名": "Rename",
   "更新Cookie": "Update cookies",
+  "解除视频冷却": "Clear video cooldown",
+  "已解除该账号的视频冷却": "Video cooldown cleared for this account",
+  "近24小时滚动视频完成数": "Completed videos in rolling 24h window",
   "删除": "Delete",
   "🔑 请先在右上角填入 API Key 并点「保存」": "🔑 Enter the API Key in the top-right corner and click \"Save\" first",
   "请先粘贴 Cookie": "Please paste a cookie first",
@@ -2030,7 +2038,7 @@ const I18N_EN = {
 const I18N_EN_HTML = {
   "extension-upgrade-notice": "<b>Important: manually upgrade the extension to 1.0.3</b><br>Updating the service does not update unpacked extensions. Replace files in the original folder and click Reload at <code>chrome://extensions</code> or <code>edge://extensions</code>, separately for each browser profile.<br><a href=\"/admin/extension\">Download extension 1.0.3</a>; upgrade the userscript to 1.1.2.",
   "repo-status-desc": "Comparing your local version with the latest version in the official GitHub repository… (online upgrades keep your <code>.env</code> keys and the <code>data/</code> Account Pool and media data)",
-  "auth-banner": "\n      <b>Enter your API Key first so the page can load data</b><br>\n      <span style=\"color:var(--muted)\">\n        The API Key is this service's own \"access password\". It stops other people from using your Muse account quota.\n        It is <b style=\"color:var(--text)\">not</b> your Muse password. It is a random string generated at deploy time (it starts with <code>m2a_</code>).<br>\n        Paste it into the box at the top right and click \"Save\". Your browser remembers it, so you won't need to enter it again.\n      </span>\n    ",
+  "auth-banner": "\n      <b>Enter your API Key first so the page can load data</b><br>\n      <span style=\"color:var(--muted)\">\n        The API Key is this service's own \"access password\". It stops other people from using your Muse account quota.\n        It is <b style=\"color:var(--text)\">not</b> your Muse password. It is a random string generated at deploy time.<br>\n        Paste to verify and use the key on this page. Click Save or press Enter to remember it in this browser.\n      </span>\n    ",
   "model-names-hint": "\n        Model names: <code>muse-spark</code> (chat/code), <code>muse-image</code> (images), <code>muse-video</code> (videos).\n        See the \"Integration Docs\" tab for full examples.\n      ",
   "add-account-hint": "\n        Copy the <b>muse.ai</b> cookie string from your browser and paste it here. Required cookies:\n        <code>hatch_sess</code>. <code>hatch_vml</code> is an optional workspace token and does not block import.\n        For batch import, put one account per line in the format <code>label | cookie string</code> (label is optional).\n      ",
   "keepalive-hint": "The system runs <b>a dual-layer silent keep-alive every 15 minutes (48h VM lease + One-Tap 30d/90d auto session renewal)</b> and <b>fair multi-account rotation (LRU)</b>. \"Test\" actually opens muse.ai to verify the session.",
@@ -2108,6 +2116,11 @@ const I18N_EN_PATTERNS = ([
   ["操作失败：(.*)", "Operation failed: $1"],
   ["改名失败：(.*)", "Rename failed: $1"],
   ["批量删除失败：(.*)", "Batch delete failed: $1"],
+  ["解除冷却失败：(.*)", "Failed to clear cooldown: $1"],
+  ["⏳ 冷却 (.*)", "⏳ Cooldown $1"],
+  ["24h视频: (\\d+)条", "24h video: $1"],
+  ["最早一条将于 (.*) 滚出24h窗口", "Oldest slot frees at $1"],
+  ["视频自动冷却至 (.*?)（期间自动跳过该号发视频，图片/对话不受影响）", "Video auto-cooldown until $1 (skipped for video; image/chat unaffected)"],
   ["删除失败：(.*)", "Delete failed: $1"],
   ["更新失败：(.*)", "Update failed: $1"],
   ["清空失败：(.*)", "Clear failed: $1"],
@@ -2243,15 +2256,53 @@ function setAuth(ok){
   $('authBanner').classList.toggle('show', !ok);
   $('keyBox').classList.toggle('ok', ok);
   $('keyBox').classList.toggle('miss', !ok);
-  $('keyLbl').textContent = ok ? '✓ 已登录' : 'API Key 必填';
+  $('keyLbl').textContent = ok ? '✓ 已登录' : KEY ? 'API Key 无效' : 'API Key 必填';
 }
 
-function saveKey(){
-  KEY = $('key').value.trim();
-  localStorage.setItem(KEY_STORE, KEY);
-  if (!KEY){ setAuth(false); toast('已清除 API Key', 'warn'); return; }
-  toast('API Key 已保存到本机浏览器，下次打开自动带上', 'ok');
-  authOK = null;                 // 强制重新判定
+let keyAttempt = 0;
+$('key').addEventListener('input', event => {
+  ++keyAttempt; // Ignore pending validation if the user edits the field.
+  if (event.inputType === 'insertFromPaste' && event.target.value.trim()) saveKey(false);
+});
+$('key').addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !event.isComposing) saveKey();
+});
+
+async function saveKey(remember = true){
+  const candidate = $('key').value.trim();
+  const attempt = ++keyAttempt;
+  if (!candidate){
+    KEY = '';
+    localStorage.removeItem(KEY_STORE);
+    authOK = null;
+    setAuth(false);
+    toast('已清除 API Key', 'warn');
+    return;
+  }
+  // Validate before replacing a working key or writing to browser storage.
+  try {
+    const r = await fetch('/admin/status', {headers:{Authorization:'Bearer ' + candidate}});
+    if (attempt !== keyAttempt) return;
+    if (r.status === 401){
+      $('key').value = KEY;
+      return toast('密钥无效，请检查粘贴的内容', 'bad');
+    }
+    if (!r.ok || typeof (await r.json()).browser_running !== 'boolean') throw new Error();
+  } catch (e) {
+    if (attempt === keyAttempt) toast('无法验证密钥，请稍后重试', 'warn');
+    return;
+  }
+  if (attempt !== keyAttempt) return;
+  KEY = candidate;
+  setAuth(true);
+  if (remember){
+    try {
+      localStorage.setItem(KEY_STORE, KEY);
+      toast('API Key 已保存到本机浏览器，下次打开自动带上', 'ok');
+    } catch (e) { toast('本页已登录，浏览器未能保存密钥', 'warn'); }
+  } else {
+    toast('已验证，仅本页有效。点击「保存」可记住密钥', 'ok');
+  }
   refreshAll();
 }
 
@@ -2267,15 +2318,20 @@ function toast(msg, kind){
 async function api(path, opts){
   opts = opts || {};
   opts.headers = Object.assign({'Content-Type':'application/json'}, opts.headers || {});
-  if (KEY) opts.headers['Authorization'] = 'Bearer ' + KEY;
+  const requestKey = KEY;
+  const checksAuth = ['/admin/status', '/admin/accounts', '/admin/apikey'].includes(path);
+  if (requestKey) opts.headers['Authorization'] = 'Bearer ' + requestKey;
   const r = await fetch(path, opts);
   const txt = await r.text();
   let data; try { data = JSON.parse(txt); } catch(e){ data = null; }
+  // Public update checks, proxy errors and responses for previous keys cannot prove login.
+  if (checksAuth && requestKey === KEY){
+    if (r.status === 401) setAuth(false);
+    else if (r.ok && data) setAuth(true);
+  }
   if (r.status === 401){
-    setAuth(false);
     throw new Error('API Key 未填写或填写错误');
   }
-  setAuth(true);
   if (!r.ok) {
     let msg = '';
     if (data) {
@@ -2454,6 +2510,7 @@ async function rotateKey(){
   try{
     const d = await api('/admin/apikey/rotate', {method:'POST'});
     realKey = d.api_key;
+    ++keyAttempt;
     KEY = d.api_key;
     localStorage.setItem(KEY_STORE, KEY);
     $('key').value = KEY;
@@ -2464,10 +2521,25 @@ async function rotateKey(){
 }
 
 /* ================= 额度显示 ================= */
+function fmtCooldownLeft(sec){
+  const s = Math.max(0, Number(sec) || 0);
+  if (s < 60) return '<1m';
+  const h = Math.floor(s / 3600);
+  const m = Math.ceil((s % 3600) / 60);
+  return h > 0 ? `${h}h${m}m` : `${m}m`;
+}
+function videoUsageLine(a){
+  if (a.video_24h_count == null) return '';
+  const cnt = Number(a.video_24h_count || 0);
+  const cls = cnt >= 30 ? 'color:var(--bad)' : cnt >= 20 ? 'color:var(--warn)' : 'color:var(--muted)';
+  const nextStr = a.video_next_slot_at ? `\n最早一条将于 ${fmtTime(a.video_next_slot_at)} 滚出24h窗口` : '';
+  return `<div class="mono" style="font-size:11px;margin-top:2px;${cls}" title="近24小时滚动视频完成数${nextStr}">24h视频: ${cnt}条</div>`;
+}
 function quotaBadge(a){
   const q = a.quota;
+  const vline = videoUsageLine(a);
   if (!q || !q.found){
-    return '<span class="badge mute" title="还没查过。点「操作」里的「额度」实时查询">未查</span>';
+    return '<span class="badge mute" title="还没查过。点「操作」里的「额度」实时查询">未查</span>' + vline;
   }
   const pct = (q.weekly_used_pct != null) ? q.weekly_used_pct : null;
   const cls = pct == null ? 'info' : pct < 50 ? 'ok' : pct < 80 ? 'warn' : 'bad';
@@ -2481,7 +2553,7 @@ function quotaBadge(a){
   const main = pct != null ? `${plan} · 已用 ${pct}%` : plan;
   const age = q.checked_at ? `<div class="mono" style="font-size:10px;color:var(--muted);margin-top:2px">查询 ${ago(q.checked_at)}</div>` : '';
   const sub = (q.extra_left ? `<div class="mono" style="font-size:11px;color:var(--muted);margin-top:2px">+${esc(q.extra_left)}</div>` : '') + age;
-  return `<span class="badge ${cls}" title="${esc(title)}">${esc(main)}</span>${sub}`;
+  return `<span class="badge ${cls}" title="${esc(title)}">${esc(main)}</span>${sub}${vline}`;
 }
 
 async function queryQuota(aid, btn){
@@ -2585,11 +2657,14 @@ async function loadPool(){
                   : ok === true  ? '<span class="badge ok">● 可用</span>'
                   : ok === false ? '<span class="badge bad">● 异常</span>'
                   : '<span class="badge warn">○ 未检测</span>';
+      const cool = (a.enabled && a.video_cooldown_left > 0)
+                  ? ` <span class="badge warn" title="视频自动冷却至 ${fmtTime(a.video_cooldown_until)}（期间自动跳过该号发视频，图片/对话不受影响）\n原因：${esc(a.video_cooldown_reason || '')}">⏳ 冷却 ${fmtCooldownLeft(a.video_cooldown_left)}</span>`
+                  : '';
       const miss = a.essential_ok ? '' : ' <span class="badge bad" title="缺少核心 cookie，无法生成">缺核心</span>';
       return `<tr>
         <td><b>${esc(a.label)}</b><div class="mono ellip proxy-summary" title="${esc(a.proxy?.server || '默认网络')}">${esc(a.proxy?.server || '默认网络')}</div>${proxyStatus(a)}</td>
         <td class="mono">${esc(a.id)}</td>
-        <td>${badge}${miss}</td>
+        <td>${badge}${cool}${miss}</td>
         <td>${expiryBadge(a)}</td>
         <td>${quotaBadge(a)}</td>
         <td><label class="switch" title="${a.enabled ? '点击禁用' : '点击启用'}"><input type="checkbox" ${a.enabled ? 'checked' : ''} onchange="toggleAcc('${a.id}', this.checked)"><span class="slider"></span></label></td>
@@ -2605,7 +2680,8 @@ async function loadPool(){
             <div class="more-menu" role="menu">
               <button type="button" role="menuitem" onclick="closeRowMenus();openProxy('${a.id}')">代理</button>
               <button type="button" role="menuitem" onclick="closeRowMenus();renameAcc('${a.id}','${esc(a.label)}')">改名</button>
-              <button type="button" role="menuitem" onclick="closeRowMenus();updateCookies('${a.id}')">更新Cookie</button>
+              <button type="button" role="menuitem" onclick="closeRowMenus();updateCookies('${a.id}')">更新Cookie</button>${a.video_cooldown_left > 0 ? `
+              <button type="button" role="menuitem" onclick="closeRowMenus();clearCooldown('${a.id}')">解除视频冷却</button>` : ''}
               <div class="menu-sep"></div>
               <button type="button" role="menuitem" class="danger-item" onclick="closeRowMenus();delAcc('${a.id}','${esc(a.label)}')">删除</button>
             </div>
@@ -2620,6 +2696,15 @@ async function loadPool(){
   }
 }
 
+async function clearCooldown(aid){
+  try{
+    await api(`/admin/accounts/${aid}/clear-cooldown`, {method:'POST'});
+    toast('已解除该账号的视频冷却', 'ok');
+    loadPool();
+  }catch(e){
+    toast('解除冷却失败：' + e.message, 'bad');
+  }
+}
 function closeRowMenus(){
   document.querySelectorAll('.more-menu.open').forEach(m => m.classList.remove('open'));
   document.querySelectorAll('.more-trigger[aria-expanded="true"]').forEach(b => b.setAttribute('aria-expanded', 'false'));
@@ -3365,6 +3450,8 @@ function dismissUpdateBanner(){
     localStorage.setItem('muse2api_dismissed_sha', _dismissedSha);
   }
   $('updateBanner').classList.remove('show');
+  $('btnRepoTop').classList.remove('updpill-alert');
+  if (_lastRepoStatus?.local_version) $('repoTopTxt').textContent = 'v' + _lastRepoStatus.local_version;
 }
 
 async function loadRepoStatus(force){
@@ -3384,19 +3471,25 @@ async function loadRepoStatus(force){
     const lVer = 'v' + (s.local_version || '1.5.0');
     const rVer = 'v' + (s.remote_version || s.local_version || '1.5.0');
 
-    const state = LANG === 'en'
-      ? (s.has_update ? 'Update available' : s.up_to_date === true ? 'Up to date' : 'Version status unconfirmed')
-      : (s.has_update ? '有更新' : s.up_to_date === true ? '已是最新' : '版本状态待确认');
-    badge.className = 'badge ' + (s.has_update ? 'warn' : s.up_to_date === true ? 'ok' : 'mute');
+    // Managed images may intentionally pin an earlier commit of the same release.
+    const sameRelease = s.managed_deployment && s.has_update && !s.check_error &&
+      s.local_sha && s.remote_sha && s.local_version && s.local_version === s.remote_version;
+    const notify = s.has_update && !sameRelease && s.remote_sha !== _dismissedSha;
+    const state = sameRelease
+      ? (LANG === 'en' ? 'Same version, different commit' : '同版本，提交不同')
+      : LANG === 'en'
+        ? (s.has_update ? 'Update available' : s.up_to_date === true ? 'Up to date' : 'Version status unconfirmed')
+        : (s.has_update ? '有更新' : s.up_to_date === true ? '已是最新' : '版本状态待确认');
+    badge.className = 'badge ' + (notify ? 'warn' : s.up_to_date === true ? 'ok' : 'mute');
     badge.textContent = `${state} · ${lVer} (${s.local_sha || 'unknown'})`;
-    topBtn.classList.toggle('updpill-alert', !!s.has_update);
-    topBtn.innerHTML = `📦 <span id="repoTopTxt">${esc(lVer)} · ${esc(state)}</span>`;
+    topBtn.classList.toggle('updpill-alert', !!notify);
+    topBtn.innerHTML = `📦 <span id="repoTopTxt">${esc(lVer)}${s.has_update && !notify ? '' : ' · ' + esc(state)}</span>`;
     const bannerHighlights = LANG === 'en' ? (s.highlights_en || s.highlights) : s.highlights;
     $('updBannerVer').textContent = rVer + ' (' + (s.remote_sha || 'unknown') + ')';
     $('updBannerMsg').textContent = s.managed_deployment
       ? (LANG === 'en' ? 'Rebuild and switch the configured image to update.' : '请从配置的仓库分支重建并切换镜像。')
       : ((bannerHighlights || [])[0] || s.remote_msg || state);
-    banner.classList.toggle('show', !!s.has_update && !!s.remote_sha && s.remote_sha !== _dismissedSha);
+    banner.classList.toggle('show', !!notify && !!s.remote_sha);
     desc.innerHTML = `${LANG === 'en' ? 'Installed version: ' : '当前已部署版本：'}<code>${esc(lVer)}</code>（Commit: <code>${esc(s.local_sha || '—')}</code>） · ` +
       `${LANG === 'en' ? 'Update source: ' : '更新来源：'}<a href="${esc(s.repo_url)}" target="_blank">${esc(s.repo_url)}</a> / <code>${esc(s.repo_ref || 'main')}</code><br>` +
       `${LANG === 'en' ? 'Remote version: ' : '远端版本：'}<code>${esc(s.remote_version || '未知')}</code>（Commit: <code>${esc(s.remote_sha || '—')}</code>）` +
@@ -3419,7 +3512,7 @@ async function loadRepoStatus(force){
         ).join('') + `</div></div>`;
     }
     if (box) box.innerHTML = html || '<span style="color:var(--muted)">暂无提交记录</span>';
-    if (force) toast(state, s.up_to_date === true ? 'ok' : 'warn');
+    if (force) toast(state, sameRelease ? '' : s.up_to_date === true ? 'ok' : 'warn');
   }catch(e){
     if ($('repoBadge')) { $('repoBadge').className = 'badge mute'; $('repoBadge').textContent = '待鉴权'; }
   }
