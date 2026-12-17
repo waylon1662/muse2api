@@ -692,7 +692,6 @@ def _steer_inject(cookies, prompt, expires, timeout, account_id, pin):
                                           account_id=account_id,
                                           thread_url=pin.get("thread_url"))
                     keep = True
-                    engine.set_frozen(True)
                 finally:
                     _clear_account_proxy()
             finally:
@@ -712,14 +711,15 @@ def _prewarm_steer_pages():
         acc = pin["account"]
         pin_arg = {"key_id": pin["key_id"], "user": pin["user"],
                    "thread_url": pin.get("thread_url")}
-        def _warm():
+        def _warm(freeze=False):
             _bind_account_proxy(acc)
             try:
                 engine.start()
                 engine.is_generating(acc.get("cookies") or {}, acc.get("cookies_exp"),
                                      account_id=acc["id"],
                                      thread_url=pin.get("thread_url"))
-                engine.set_frozen(True)
+                if freeze:
+                    engine.set_frozen(True)
             finally:
                 _clear_account_proxy()
         INJECT_PAGES.executor_for(pin["key_id"], pin["user"], acc["id"]).submit(_warm).result(timeout=120)
@@ -910,8 +910,6 @@ def safe_chat_stream(cookies: dict, prompt: str, expires: dict | None,
                     ACCOUNT_POOL.release(leased_id)
                 if not keep_hot:
                     engine.close_current_page()
-                else:
-                    engine.set_frozen(True)
             except Exception as exc:
                 log.warning("对话清理失败: %s", type(exc).__name__)
                 keep_hot = False
